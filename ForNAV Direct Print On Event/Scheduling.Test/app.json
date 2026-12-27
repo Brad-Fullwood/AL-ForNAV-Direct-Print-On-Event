@@ -1,0 +1,24 @@
+{
+  "id": "5ecd7f21-225d-4332-9f39-b649dac56dec",
+  "name": "ForNAV Direct Print - Scheduling Tests",
+  "publisher": "Brad Fullwood",
+  "version": "1.0.0.0",
+  "platform": "1.0.0.0",
+  "application": "27.0.0.0",
+  "runtime": "16.0",
+  "dependencies": [
+    {
+      "id": "1cbbfdbd-980c-4c8f-b0f7-e2cfcbd8d96c",
+      "name": "ForNAV Direct Print - Core",
+      "publisher": "Brad Fullwood",
+      "version": "1.0.0.8"
+    }
+  ],
+  "idRanges": [
+    {
+      "from": 77608,
+      "to": 77609
+    }
+  ],
+  "features": ["NoImplicitWith"]
+}

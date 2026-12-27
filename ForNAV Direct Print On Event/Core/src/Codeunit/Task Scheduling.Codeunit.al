@@ -15,6 +15,8 @@ codeunit 77504 "BJF Task Scheduling"
 
     [EventSubscriber(ObjectType::Table, Database::"BJF Print Buffer", OnAfterInsertEvent, '', false, false)]
     local procedure ScheduleTaskForPrintBuffer(var Rec: Record "BJF Print Buffer"; RunTrigger: Boolean)
+    var
+        NotScheduledErr: Label 'Not scheduled. %1', Comment = '%1 = original task creation error';
     begin
         if not RunTrigger then
             exit;
@@ -22,9 +24,9 @@ codeunit 77504 "BJF Task Scheduling"
         if Rec.Status <> Enum::"BJF Print Buffer Status"::Pending then
             exit;
 
-        // Wrapped in TryFunction so a scheduling failure never aborts the calling transaction
-        if not TryCreateScheduledTask(Rec) then
-            OnScheduleTaskFailed(Rec);
+        // The platform failure codeunit only runs for tasks that were created.
+        if not this.TryCreateScheduledTask(Rec) then
+            this.HandleTaskFailure(Rec, StrSubstNo(NotScheduledErr, GetLastErrorText()));
     end;
 
     [TryFunction]
@@ -32,6 +34,7 @@ codeunit 77504 "BJF Task Scheduling"
     var
         TaskId: Guid;
     begin
+        this.OnBeforeCreateScheduledTask();
         // Small delay (5 seconds) gives the posting transaction time to commit
         // before the task session tries to read the source record (batched insert safety)
         TaskId := TaskScheduler.CreateTask(
@@ -44,21 +47,36 @@ codeunit 77504 "BJF Task Scheduling"
         );
     end;
 
+    // TaskScheduler has no rejection stub. Only the scheduling tests need this hook.
+    [InternalEvent(false)]
+    local procedure OnBeforeCreateScheduledTask()
+    begin
+    end;
+
     /// <summary>
     /// Failure handler — called by the platform when the Scheduled Task Runner fails.
     /// </summary>
     trigger OnRun()
     begin
-        this.HandleTaskFailure(Rec);
+        this.HandleTaskFailure(Rec, GetLastErrorText());
     end;
 
-    local procedure HandleTaskFailure(var PrintBuffer: Record "BJF Print Buffer")
+    local procedure HandleTaskFailure(var PrintBuffer: Record "BJF Print Buffer"; ErrorMessage: Text)
+    begin
+        PrintBuffer.Validate(Status, PrintBuffer.Status::Failed);
+        PrintBuffer.Validate("Error Message", CopyStr(ErrorMessage, 1, MaxStrLen(PrintBuffer."Error Message")));
+        PrintBuffer.Modify(false);
+
+        // Isolated events run normally inside a write transaction. Keep logging optional.
+        if not this.TryNotifyTaskFailed(PrintBuffer) then
+            ClearLastError();
+    end;
+
+    [TryFunction]
+    [CommitBehavior(CommitBehavior::Ignore)]
+    local procedure TryNotifyTaskFailed(PrintBuffer: Record "BJF Print Buffer")
     begin
         this.OnScheduleTaskFailed(PrintBuffer);
-
-        PrintBuffer.Status := Enum::"BJF Print Buffer Status"::Failed;
-        PrintBuffer."Error Message" := CopyStr(GetLastErrorText(), 1, MaxStrLen(PrintBuffer."Error Message"));
-        PrintBuffer.Modify(false);
     end;
 
     /// <summary>
