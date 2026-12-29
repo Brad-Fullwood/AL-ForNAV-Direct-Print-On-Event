@@ -1,7 +1,6 @@
 namespace BradFullwood.ForNAV.Tests;
 
 using BradFullwood.ForNAV.Core;
-using System.Environment;
 using System.Reflection;
 
 // Run in a disposable company with no printers, first without Logging and then with it enabled.
@@ -58,7 +57,9 @@ codeunit 77608 "BJF Scheduling Tests"
     internal procedure SuccessfulCreationSchedulesOneTask()
     var
         PrintBuffer: Record "BJF Print Buffer";
+        Scheduler: Codeunit "BJF Scheduling Fault";
     begin
+        BindSubscription(Scheduler);
         this.QueueReport(PrintBuffer);
         this.AssertScheduled(PrintBuffer);
     end;
@@ -84,6 +85,7 @@ codeunit 77608 "BJF Scheduling Tests"
     local procedure QueueBothAndAbort(var FailedBuffer: Record "BJF Print Buffer"; var PendingBuffer: Record "BJF Print Buffer")
     var
         Fault: Codeunit "BJF Scheduling Fault";
+        Scheduler: Codeunit "BJF Scheduling Fault";
     begin
         Fault.Reject(this.RejectionErr, false);
         BindSubscription(Fault);
@@ -92,6 +94,7 @@ codeunit 77608 "BJF Scheduling Tests"
         this.AssertRejected(FailedBuffer, this.RejectionErr);
         this.AssertLogCount(FailedBuffer, 1);
 
+        BindSubscription(Scheduler);
         this.QueueReport(PendingBuffer);
         this.AssertScheduled(PendingBuffer);
         Error(this.RollbackErr);
@@ -103,9 +106,15 @@ codeunit 77608 "BJF Scheduling Tests"
         ReportSet: Record "BJF Report Set";
         Rule: Record "BJF Automatic Printing";
         PrintManagement: Codeunit "BJF Print Management";
+        TaskScheduling: Codeunit "BJF Task Scheduling";
         Source: RecordRef;
         BufferCountErr: Label 'Expected exactly one buffer for the synthetic source.';
+        UnsafeBuildErr: Label 'Tests require a disposable Core build with BJF_ISOLATED_SCHEDULER defined.';
     begin
+        if not TaskScheduling.UsesTestScheduler() then
+            Error(UnsafeBuildErr);
+        this.CheckLoggingConfiguration();
+
         ReportSet.Validate("No.", Format(CreateGuid()));
         ReportSet.Insert(false);
         Rule.Validate("Report Set No.", ReportSet."No.");
@@ -143,21 +152,12 @@ codeunit 77608 "BJF Scheduling Tests"
 
     local procedure AssertTaskCount(PrintBuffer: Record "BJF Print Buffer"; Expected: Integer)
     var
-        ScheduledTask: Record "Scheduled Task";
-        TaskCountErr: Label 'Expected %1 scheduled tasks for the synthetic buffer.', Comment = '%1 = expected count';
+        TestTask: Record "BJF Test Task";
+        TaskCountErr: Label 'Expected %1 simulated tasks for the synthetic buffer.', Comment = '%1 = expected count';
     begin
-        ScheduledTask.SetRange(Company, CompanyName());
-        ScheduledTask.SetRange(Record, PrintBuffer.RecordId());
-        if ScheduledTask.Count() <> Expected then
+        TestTask.SetRange("Buffer ID", PrintBuffer.RecordId());
+        if TestTask.Count() <> Expected then
             Error(TaskCountErr, Expected);
-        if Expected = 1 then begin
-            ScheduledTask.SetLoadFields(ScheduledTask."Run Codeunit", ScheduledTask."Failure Codeunit", ScheduledTask."Is Ready");
-            if not ScheduledTask.FindFirst() then
-                Error(TaskCountErr, Expected);
-            ScheduledTask.TestField("Run Codeunit", Codeunit::"BJF Scheduled Task Runner");
-            ScheduledTask.TestField("Failure Codeunit", Codeunit::"BJF Task Scheduling");
-            ScheduledTask.TestField("Is Ready", true);
-        end;
     end;
 
     local procedure AssertRolledBack(PrintBuffer: Record "BJF Print Buffer")
@@ -175,18 +175,34 @@ codeunit 77608 "BJF Scheduling Tests"
         this.AssertTaskCount(PrintBuffer, 0);
     end;
 
-    // A dependency on Logging would prevent running the same tests with Core alone.
+    // A hard dependency would prevent the Core-only run. Never silently skip a missing Logging app.
+    local procedure CheckLoggingConfiguration(): Boolean
+    var
+        TableMetadata: Record "Table Metadata";
+        WrongLoggingErr: Label 'The installed Logging app does not match the BJF_EXPECT_LOGGING test build setting.';
+    begin
+        TableMetadata.SetLoadFields(TableMetadata.Name);
+#if BJF_EXPECT_LOGGING
+        if not TableMetadata.Get(77520) then
+            Error(WrongLoggingErr);
+        TableMetadata.TestField(Name, 'BJF Log Entry');
+        exit(true);
+#else
+        if TableMetadata.Get(77520) then
+            Error(WrongLoggingErr);
+        exit(false);
+#endif
+    end;
+
     // Only the failure notification logs the buffer RecordId. Insert logs use the source RecordId.
     local procedure AssertLogCount(PrintBuffer: Record "BJF Print Buffer"; Expected: Integer)
     var
-        TableMetadata: Record "Table Metadata";
         LogEntry: RecordRef;
         LogCountErr: Label 'Expected %1 failure logs for the synthetic buffer.', Comment = '%1 = expected count';
     begin
-        TableMetadata.SetLoadFields(TableMetadata.ID);
-        if not TableMetadata.Get(77520) then
+        if not this.CheckLoggingConfiguration() then
             exit;
-        LogEntry.Open(TableMetadata.ID);
+        LogEntry.Open(77520);
         LogEntry.Field(10).SetRange(PrintBuffer.RecordId()); // BJF Log Entry."Source Record ID"
         if LogEntry.Count() <> Expected then
             Error(LogCountErr, Expected);

@@ -146,12 +146,14 @@ ForNAV Direct Print/
 
 ### Scheduling regression tests
 
-Use a disposable BC company with task creation available, no printers and no print service. Build `Scheduling.Test` against the matching Core build. Run codeunit 77608 with function isolation in two fresh sessions.
+Use disposable BC environments with no printers or print service. In a private build directory, add `"preprocessorSymbols": ["BJF_ISOLATED_SCHEDULER"]` to Core's `app.json`. This removes the platform scheduler call at compile time. Keep this package separate from normal builds. It has the same app ID and version and cannot schedule prints.
 
-1. Run all four tests with Core alone and Logging absent.
-2. Repeat with Logging installed and enabled at Information or Warning. The tests check the failure log by buffer record ID before and after rollback.
+Build `Scheduling.Test` against that Core package. Run all four tests in codeunit 77608 with function isolation in each configuration.
 
-The tests use a fictional report ID and automatic rollback. They need read access to Scheduled Task and, when installed, Log Entry. Separately verify the posting role with the Core permission set and, for the second run, the Logging permission set. The standard non-restrictive test context does not prove role permissions.
+1. Leave Logging uninstalled and build `Scheduling.Test` with its default settings.
+2. Install Logging in the second disposable environment and enable it at Information or Warning. Add `"preprocessorSymbols": ["BJF_EXPECT_LOGGING"]` to the test app's `app.json` and rebuild it. The tests need read access to Log Entry.
+
+The tests refuse to queue a report against ordinary Core or the wrong Logging configuration. They use a fictional report ID and a test table to count scheduling requests. The rollback test verifies that the source records, buffers, simulated task and optional failure log disappear together. These tests do not establish platform task creation, platform rollback or posting-role permissions.
 
 ---
 

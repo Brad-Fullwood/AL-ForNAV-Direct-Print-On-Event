@@ -21,12 +21,23 @@ codeunit 77609 "BJF Scheduling Fault"
         this.FailNotification := ThrowOnNotification;
     end;
 
-    [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnBeforeCreateScheduledTask, '', false, false)]
-    local procedure "BJF Task Scheduling_OnBeforeCreateScheduledTask"()
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnCreateTestTask, '', false, false)]
+    local procedure "BJF Task Scheduling_OnCreateTestTask"(var TaskId: Guid; RunnerId: Integer; FailureId: Integer; IsReady: Boolean; Company: Text; NotBefore: DateTime; BufferId: RecordId)
     var
+        TestTask: Record "BJF Test Task";
         InjectedErr: Label '%1', Locked = true, Comment = '%1 = synthetic scheduling error';
+        InvalidTaskErr: Label 'Unexpected runner, failure handler, ready state, company or delay.';
     begin
-        Error(InjectedErr, this.Rejection);
+        if (RunnerId <> Codeunit::"BJF Scheduled Task Runner") or (FailureId <> Codeunit::"BJF Task Scheduling") or
+           not IsReady or (Company <> CompanyName()) or (NotBefore = 0DT) then
+            Error(InvalidTaskErr);
+        if this.Rejection <> '' then
+            Error(InjectedErr, this.Rejection);
+
+        TaskId := CreateGuid();
+        TestTask.Validate(ID, TaskId);
+        TestTask.Validate("Buffer ID", BufferId);
+        TestTask.Insert(false);
     end;
 
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnScheduleTaskFailed, '', false, false)]

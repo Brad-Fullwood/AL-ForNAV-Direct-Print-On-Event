@@ -33,11 +33,16 @@ codeunit 77504 "BJF Task Scheduling"
     local procedure TryCreateScheduledTask(var PrintBuffer: Record "BJF Print Buffer")
     var
         TaskId: Guid;
+#if BJF_ISOLATED_SCHEDULER
+        NoTestTaskErr: Label 'The test scheduler did not return a simulated task ID.';
+#endif
     begin
-        this.OnBeforeCreateScheduledTask();
-        // Small delay (5 seconds) gives the posting transaction time to commit
-        // before the task session tries to read the source record (batched insert safety)
+        // TaskScheduler has no test mode. Exclude the platform call entirely in the disposable build.
+#if BJF_ISOLATED_SCHEDULER
+        this.OnCreateTestTask(TaskId,
+#else
         TaskId := TaskScheduler.CreateTask(
+#endif
             Codeunit::"BJF Scheduled Task Runner",
             Codeunit::"BJF Task Scheduling", // This codeunit handles failures via OnRun
             true, // IsReady
@@ -45,13 +50,29 @@ codeunit 77504 "BJF Task Scheduling"
             CurrentDateTime() + 5000, // 5 second delay for transaction commit safety
             PrintBuffer.RecordId()
         );
+#if BJF_ISOLATED_SCHEDULER
+        if IsNullGuid(TaskId) then
+            Error(NoTestTaskErr);
+#endif
     end;
 
-    // TaskScheduler has no rejection stub. Only the scheduling tests need this hook.
+    // The test app checks the loaded Core before inserting even the first synthetic record.
+    internal procedure UsesTestScheduler(): Boolean
+    begin
+#if BJF_ISOLATED_SCHEDULER
+        exit(true);
+#else
+        exit(false);
+#endif
+    end;
+
+    // The test app must recognise the event against either build. Production deliberately never raises it.
+#pragma warning disable AA0228
     [InternalEvent(false)]
-    local procedure OnBeforeCreateScheduledTask()
+    local procedure OnCreateTestTask(var TaskId: Guid; RunnerId: Integer; FailureId: Integer; IsReady: Boolean; Company: Text; NotBefore: DateTime; BufferId: RecordId)
     begin
     end;
+#pragma warning restore AA0228
 
     /// <summary>
     /// Failure handler — called by the platform when the Scheduled Task Runner fails.
@@ -63,7 +84,7 @@ codeunit 77504 "BJF Task Scheduling"
 
     local procedure HandleTaskFailure(var PrintBuffer: Record "BJF Print Buffer"; ErrorMessage: Text)
     begin
-        PrintBuffer.Validate(Status, PrintBuffer.Status::Failed);
+        PrintBuffer.Validate(Status, Enum::"BJF Print Buffer Status"::Failed);
         PrintBuffer.Validate("Error Message", CopyStr(ErrorMessage, 1, MaxStrLen(PrintBuffer."Error Message")));
         PrintBuffer.Modify(false);
 
