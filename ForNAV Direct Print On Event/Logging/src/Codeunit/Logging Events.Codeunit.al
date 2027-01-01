@@ -140,11 +140,13 @@ codeunit 77520 "BJF Log Events"
                  '', Rec.RecordId(), '', 0, '');
     end;
 
-    [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnScheduleTaskFailed, '', false, false)]
-    local procedure OnScheduleTaskFailed(var Rec: Record "BJF Print Buffer")
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnTaskFailureStored, '', false, false)]
+    local procedure "BJF Task Scheduling_OnTaskFailureStored"(PrintBuffer: Record "BJF Print Buffer")
+    var
+        FailureMsg: Label 'Task scheduling failed for print buffer entry - Entry No: %1, Report ID: %2', Comment = '%1 = Entry No., %2 = Report ID';
     begin
         this.LoggingManager.Log(Enum::"BJF Log Level"::Warning, Enum::"BJF Log Event Type"::"Buffer Processing",
-                 'Task scheduling failed for print buffer entry - Entry No: %1, Report ID: %2',
-                 '', Rec.RecordId(), '', 0, '');
+                 StrSubstNo(FailureMsg, PrintBuffer."Entry No.", PrintBuffer."Report ID"),
+                 '', PrintBuffer.RecordId(), '', 0, '');
     end;
 }

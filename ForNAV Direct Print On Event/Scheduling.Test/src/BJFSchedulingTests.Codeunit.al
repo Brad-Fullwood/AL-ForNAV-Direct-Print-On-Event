@@ -50,6 +50,7 @@ codeunit 77608 "BJF Scheduling Tests"
 
         this.AssertRejected(PrintBuffer, this.RejectionErr);
         Fault.AssertNotification(PrintBuffer."Error Message");
+        this.AssertLogCount(PrintBuffer, 1);
     end;
 
     [Test]
@@ -62,6 +63,7 @@ codeunit 77608 "BJF Scheduling Tests"
         BindSubscription(Scheduler);
         this.QueueReport(PrintBuffer);
         this.AssertScheduled(PrintBuffer);
+        this.AssertLogCount(PrintBuffer, 0);
     end;
 
     [Test]
@@ -194,7 +196,7 @@ codeunit 77608 "BJF Scheduling Tests"
 #endif
     end;
 
-    // Only the failure notification logs the buffer RecordId. Insert logs use the source RecordId.
+    // Only the failure persistence subscriber logs the buffer RecordId. Insert logs use the source RecordId.
     local procedure AssertLogCount(PrintBuffer: Record "BJF Print Buffer"; Expected: Integer)
     var
         LogEntry: RecordRef;

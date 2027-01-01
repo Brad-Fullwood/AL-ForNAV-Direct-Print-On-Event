@@ -10,6 +10,7 @@ codeunit 77609 "BJF Scheduling Fault"
     InherentPermissions = x;
 
     var
+        RequestedBufferId: RecordId;
         Rejection: Text;
         FailNotification: Boolean;
         Notifications: Integer;
@@ -24,7 +25,6 @@ codeunit 77609 "BJF Scheduling Fault"
     [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnCreateTestTask, '', false, false)]
     local procedure "BJF Task Scheduling_OnCreateTestTask"(var TaskId: Guid; RunnerId: Integer; FailureId: Integer; IsReady: Boolean; Company: Text; NotBefore: DateTime; BufferId: RecordId)
     var
-        TestTask: Record "BJF Test Task";
         InjectedErr: Label '%1', Locked = true, Comment = '%1 = synthetic scheduling error';
         InvalidTaskErr: Label 'Unexpected runner, failure handler, ready state, company or delay.';
     begin
@@ -34,9 +34,18 @@ codeunit 77609 "BJF Scheduling Fault"
         if this.Rejection <> '' then
             Error(InjectedErr, this.Rejection);
 
+        this.RequestedBufferId := BufferId;
         TaskId := CreateGuid();
+    end;
+
+    // Keep the actual RecordId supplied to the scheduler, including any mapping mistake.
+    [EventSubscriber(ObjectType::Codeunit, Codeunit::"BJF Task Scheduling", OnTestTaskAccepted, '', false, false)]
+    local procedure "BJF Task Scheduling_OnTestTaskAccepted"(TaskId: Guid)
+    var
+        TestTask: Record "BJF Test Task";
+    begin
         TestTask.Validate(ID, TaskId);
-        TestTask.Validate("Buffer ID", BufferId);
+        TestTask.Validate("Buffer ID", this.RequestedBufferId);
         TestTask.Insert(false);
     end;
 

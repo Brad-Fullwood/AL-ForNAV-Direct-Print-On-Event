@@ -16,6 +16,7 @@ codeunit 77504 "BJF Task Scheduling"
     [EventSubscriber(ObjectType::Table, Database::"BJF Print Buffer", OnAfterInsertEvent, '', false, false)]
     local procedure ScheduleTaskForPrintBuffer(var Rec: Record "BJF Print Buffer"; RunTrigger: Boolean)
     var
+        TaskId: Guid;
         NotScheduledErr: Label 'Not scheduled. %1', Comment = '%1 = original task creation error';
     begin
         if not RunTrigger then
@@ -25,15 +26,20 @@ codeunit 77504 "BJF Task Scheduling"
             exit;
 
         // The platform failure codeunit only runs for tasks that were created.
-        if not this.TryCreateScheduledTask(Rec) then
+        if not this.TryCreateScheduledTask(Rec, TaskId) then begin
             this.HandleTaskFailure(Rec, StrSubstNo(NotScheduledErr, GetLastErrorText()));
+            exit;
+        end;
+#if BJF_ISOLATED_SCHEDULER
+        // BC can prohibit AL inserts inside try functions. Persist only accepted requests.
+        this.OnTestTaskAccepted(TaskId);
+#endif
     end;
 
     [TryFunction]
-    local procedure TryCreateScheduledTask(var PrintBuffer: Record "BJF Print Buffer")
-    var
-        TaskId: Guid;
+    local procedure TryCreateScheduledTask(var PrintBuffer: Record "BJF Print Buffer"; var TaskId: Guid)
 #if BJF_ISOLATED_SCHEDULER
+    var
         NoTestTaskErr: Label 'The test scheduler did not return a simulated task ID.';
 #endif
     begin
@@ -72,6 +78,11 @@ codeunit 77504 "BJF Task Scheduling"
     local procedure OnCreateTestTask(var TaskId: Guid; RunnerId: Integer; FailureId: Integer; IsReady: Boolean; Company: Text; NotBefore: DateTime; BufferId: RecordId)
     begin
     end;
+
+    [InternalEvent(false)]
+    local procedure OnTestTaskAccepted(TaskId: Guid)
+    begin
+    end;
 #pragma warning restore AA0228
 
     /// <summary>
@@ -82,26 +93,34 @@ codeunit 77504 "BJF Task Scheduling"
         this.HandleTaskFailure(Rec, GetLastErrorText());
     end;
 
+    [CommitBehavior(CommitBehavior::Ignore)]
     local procedure HandleTaskFailure(var PrintBuffer: Record "BJF Print Buffer"; ErrorMessage: Text)
     begin
         PrintBuffer.Validate(Status, Enum::"BJF Print Buffer Status"::Failed);
         PrintBuffer.Validate("Error Message", CopyStr(ErrorMessage, 1, MaxStrLen(PrintBuffer."Error Message")));
         PrintBuffer.Modify(false);
 
-        // Isolated events run normally inside a write transaction. Keep logging optional.
+        // Isolated events run normally during posting. Only trusted persistence belongs
+        // outside the try scope, before any fallible observer can change the error.
+        this.OnTaskFailureStored(PrintBuffer);
         if not this.TryNotifyTaskFailed(PrintBuffer) then
             ClearLastError();
     end;
 
+    // Table modification events also fire for rendering failures handled by the runner.
+    [InternalEvent(false)]
+    local procedure OnTaskFailureStored(PrintBuffer: Record "BJF Print Buffer")
+    begin
+    end;
+
     [TryFunction]
-    [CommitBehavior(CommitBehavior::Ignore)]
     local procedure TryNotifyTaskFailed(PrintBuffer: Record "BJF Print Buffer")
     begin
         this.OnScheduleTaskFailed(PrintBuffer);
     end;
 
     /// <summary>
-    /// Event raised if task scheduling or execution fails.
+    /// Read-only notification after task scheduling or execution fails. Subscribers must not write or commit.
     /// </summary>
     /// <param name="Rec">The print buffer record that failed.</param>
     [IntegrationEvent(false, false, true)]

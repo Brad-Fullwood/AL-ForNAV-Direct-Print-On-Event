@@ -142,13 +142,13 @@ ForNAV Direct Print/
 - **5-second delay**: The task is eligible to run after five seconds. A delay alone cannot guarantee a posting has committed.
 - **TryFunction wrapping**: Task scheduling failures never abort the calling posting transaction
 - **Concurrency guard**: `LockTable()` + status check prevents duplicate processing
-- **Failure notification**: Core saves the diagnostic before notifying optional subscribers. During posting, [isolated events run in the open write transaction](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/devenv-events-isolated). Rolling back posting also rolls back the buffer and task.
+- **Failure notification**: Core saves the diagnostic and optional Logging 1.0.0.2 writes its warning in the same transaction. Upgrade Logging alongside Core 1.0.0.9 if installed. Keep subscribers to `OnScheduleTaskFailed` read-only. Core catches their errors because [isolated events run in the open write transaction](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/devenv-events-isolated). Rolling back posting also rolls back the buffer, warning and task.
 
 ### Scheduling regression tests
 
 Use disposable BC environments with no printers or print service. In a private build directory, add `"preprocessorSymbols": ["BJF_ISOLATED_SCHEDULER"]` to Core's `app.json`. This removes the platform scheduler call at compile time. Keep this package separate from normal builds. It has the same app ID and version and cannot schedule prints.
 
-Build `Scheduling.Test` against that Core package. Run all four tests in codeunit 77608 with function isolation in each configuration.
+Build `Scheduling.Test` against that Core package. Run all four tests in codeunit 77608 with function isolation and `DisableWriteInsideTryFunctions=true` in each configuration.
 
 1. Leave Logging uninstalled and build `Scheduling.Test` with its default settings.
 2. Install Logging in the second disposable environment and enable it at Information or Warning. Add `"preprocessorSymbols": ["BJF_EXPECT_LOGGING"]` to the test app's `app.json` and rebuild it. The tests need read access to Log Entry.
