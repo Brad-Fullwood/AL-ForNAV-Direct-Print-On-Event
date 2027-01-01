@@ -93,7 +93,9 @@ If you installed the Logging module, two extra buttons appear on the Direct Prin
 | Nothing prints | Is there a row in Setup Reports for this report set + trigger + report? |
 | "No printer found" error | Check Printer Selections — is there a ForNAV printer mapped to the report ID? |
 | "Source record not found" | The posted record may not exist yet — this is handled by the 5-second task delay, but check if the record actually committed |
-| Print buffer stuck on "Processing" | The background task may have failed — check Log Entries (if Logging module installed) |
+| Failed with “Not scheduled.” | Business Central rejected task creation. Check the rest of `errorMessage` in `printBufferEntries`. Core records this even without Logging. |
+| Pending or Processing | Pending means the runner has not started processing the entry. Check Scheduled Tasks if it stays Pending, especially for older entries. Processing means the runner started. Check Log Entries if available. |
+| Completed but nothing printed | ForNAV received the queue entry. Check its queue and the printer before considering a reprint. Completed does not confirm physical printing. |
 | Reports printing duplicates | Check you don't have duplicate rows in Setup Reports for the same trigger |
 
 ---
@@ -126,7 +128,7 @@ ForNAV Direct Print/
 1. A business event fires (e.g., `Sales-Post` completes)
 2. The implementation subscriber calls `PrintMgmt.QueuePrintReports(RecRef, ReportSetNo, TriggerNo)`
 3. Print Management looks up configured reports in the Automatic Printing table and inserts records into the Print Buffer
-4. The `OnAfterInsertEvent` on the buffer schedules a background task via `TaskScheduler.CreateTask()` with a 5-second delay
+4. The buffer insert requests one background task via `TaskScheduler.CreateTask()` with a 5-second delay. If creation fails, Core marks the entry Failed in the caller's transaction and keeps the scheduling reason within the 2,048-character error field. No automatic replay occurs.
 5. The Scheduled Task Runner (in a separate session):
    - Locks and claims the buffer record (concurrency guard)
    - Renders the report to PDF via `Report.SaveAs()`
@@ -136,11 +138,22 @@ ForNAV Direct Print/
 ### Why This Design?
 
 - **TaskScheduler isolation**: Print rendering runs in a separate session — posting tables are never locked by print operations
-- **Buffer pattern**: The posting transaction only does fast inserts into custom tables, adding negligible overhead
-- **5-second delay**: Ensures the posting transaction has committed before the print task tries to read the source record (batched insert safety)
+- **Buffer pattern**: The posting transaction records the request and any scheduling failure. Rendering runs separately.
+- **5-second delay**: The task is eligible to run after five seconds. A delay alone cannot guarantee a posting has committed.
 - **TryFunction wrapping**: Task scheduling failures never abort the calling posting transaction
 - **Concurrency guard**: `LockTable()` + status check prevents duplicate processing
-- **Isolated integration events**: Subscribers (logging, etc.) cannot hold locks in the caller's transaction
+- **Failure notification**: Core saves the diagnostic and optional Logging 1.0.0.2 writes its warning in the same transaction. Upgrade Logging alongside Core 1.0.0.9 if installed. Keep subscribers to `OnScheduleTaskFailed` read-only. Core catches their errors because [isolated events run in the open write transaction](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/devenv-events-isolated). Rolling back posting also rolls back the buffer, warning and task.
+
+### Scheduling regression tests
+
+Use disposable BC environments with no printers or print service. In a private build directory, add `"preprocessorSymbols": ["BJF_ISOLATED_SCHEDULER"]` to Core's `app.json`. This removes the platform scheduler call at compile time. Keep this package separate from normal builds. It has the same app ID and version and cannot schedule prints.
+
+Build `Scheduling.Test` against that Core package. Run all four tests in codeunit 77608 with function isolation and `DisableWriteInsideTryFunctions=true` in each configuration.
+
+1. Leave Logging uninstalled and build `Scheduling.Test` with its default settings.
+2. Install Logging in the second disposable environment and enable it at Information or Warning. Add `"preprocessorSymbols": ["BJF_EXPECT_LOGGING"]` to the test app's `app.json` and rebuild it. The tests need read access to Log Entry.
+
+The tests refuse to queue a report against ordinary Core or the wrong Logging configuration. They use a fictional report ID and a test table to count scheduling requests. The rollback test verifies that the source records, buffers, simulated task and optional failure log disappear together. These tests do not establish platform task creation, platform rollback or posting-role permissions.
 
 ---
 

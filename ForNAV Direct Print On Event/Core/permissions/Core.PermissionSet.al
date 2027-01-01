@@ -21,6 +21,7 @@ permissionset 77500 Core
         codeunit "BJF Print Buffer Ret. Policy" = X,
         codeunit "BJF Print Management" = X,
         codeunit "BJF Scheduled Task Runner" = X,
+        codeunit "BJF Task Scheduling" = X,
         page "BJF Source Table Mappings" = X,
         page "BJF Direct Printing Setup" = X,
         page "BJF Printing Triggers" = X,
